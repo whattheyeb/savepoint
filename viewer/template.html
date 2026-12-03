@@ -1,0 +1,716 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>세션 그래프</title>
+<style>
+:root {
+  --bg: #181818;
+  --panel: #1f1f1f;
+  --border: #2b2b2b;
+  --fg: #cccccc;
+  --fg-strong: #e7e7e7;
+  --muted: #9d9d9d;
+  --faint: #6e6e6e;
+  --hover: rgba(255, 255, 255, .06);
+  --select: rgba(0, 120, 212, .30);
+  --danger: #f14c4c;
+  --focus: #0078d4;
+  --chip: #2b2b2b;
+  --quote: #252526;
+  --warn: #f48771;
+  --ok: #89d185;
+  --lane-gray: #6e6e6e;
+  --mono: Consolas, "Cascadia Mono", "Courier New", monospace;
+  --ui: "Segoe UI", system-ui, -apple-system, "Malgun Gothic", sans-serif;
+  color-scheme: dark;
+}
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]) {
+    --bg: #f8f8f8; --panel: #ffffff; --border: #e5e5e5; --fg: #3b3b3b; --fg-strong: #1f1f1f;
+    --muted: #6f6f6f; --faint: #a0a0a0; --hover: rgba(0, 0, 0, .045); --select: rgba(0, 95, 184, .14); --focus: #005fb8; --danger: #c72e2e;
+    --chip: #ececec; --quote: #f3f3f3; --warn: #c2410c; --ok: #2e7d32; --lane-gray: #a8a8a8;
+    color-scheme: light;
+  }
+}
+:root[data-theme="light"] {
+  --bg: #f8f8f8; --panel: #ffffff; --border: #e5e5e5; --fg: #3b3b3b; --fg-strong: #1f1f1f;
+  --muted: #6f6f6f; --faint: #a0a0a0; --hover: rgba(0, 0, 0, .045); --select: rgba(0, 95, 184, .14); --focus: #005fb8; --danger: #c72e2e;
+  --chip: #ececec; --quote: #f3f3f3; --warn: #c2410c; --ok: #2e7d32; --lane-gray: #a8a8a8;
+  color-scheme: light;
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body { background: var(--bg); color: var(--fg); font: 13px/1.5 var(--ui); }
+button { font: inherit; color: inherit; }
+
+/* 상단 바 */
+.topbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 10px 16px;
+  border-bottom: 1px solid var(--border); background: var(--panel); position: sticky; top: 0; z-index: 5; }
+.topbar h1 { font-size: 13px; font-weight: 600; margin: 0; letter-spacing: .02em; text-transform: uppercase; color: var(--fg-strong); }
+.stats { display: flex; flex-wrap: wrap; gap: 4px 14px; color: var(--muted); }
+.stats b { color: var(--fg-strong); font-weight: 600; font-variant-numeric: tabular-nums; }
+.spacer { flex: 1; }
+.controls { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.chip { border: 1px solid var(--border); background: transparent; border-radius: 11px; padding: 1px 9px; cursor: pointer; color: var(--muted); }
+.chip[aria-pressed="true"] { background: var(--select); color: var(--fg-strong); border-color: var(--focus); }
+.chip:focus-visible, .row:focus-visible, .icon-btn:focus-visible { outline: 1px solid var(--focus); outline-offset: -1px; }
+
+/* 하루 시간 막대 */
+.daystrip { padding: 8px 16px 10px; border-bottom: 1px solid var(--border); }
+.strip-axis { position: relative; height: 16px; color: var(--faint); font: 11px var(--mono); }
+.strip-axis span { position: absolute; transform: translateX(-50%); }
+.strip-tracks { position: relative; }
+.strip-bar { position: absolute; height: 16px; border-radius: 3px; background: var(--chip); border: 1px solid var(--border);
+  overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 11px; line-height: 14px; padding: 0 5px;
+  color: var(--muted); cursor: pointer; min-width: 6px; }
+.strip-bar:hover { color: var(--fg-strong); border-color: var(--faint); }
+.strip-bar.active { background: var(--select); border-color: var(--focus); color: var(--fg-strong); }
+
+/* 본문 */
+.layout { display: grid; grid-template-columns: minmax(0, 1fr) 400px; min-height: 0; }
+.graph-pane { min-width: 0; padding-bottom: 40px; }
+.detail { border-left: 1px solid var(--border); background: var(--panel); position: sticky; top: var(--top, 0px);
+  height: calc(100vh - var(--top, 0px)); overflow: auto; padding: 14px 16px 40px; }
+
+/* 세션 묶음 머리 */
+.session { border-bottom: 1px solid var(--border); }
+.session-head { display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 12px 0 4px; cursor: pointer;
+  font-weight: 600; color: var(--fg-strong); position: sticky; top: var(--top, 0px); background: var(--bg); z-index: 2; }
+/* 세션 머리는 위에 붙어 있어서 아래 행이 비치지 않게 바탕색을 깔고 그 위에 반투명 색을 얹는다 */
+.session-head:hover { background: linear-gradient(var(--hover), var(--hover)), var(--bg); }
+.session-head.selected { background: linear-gradient(var(--select), var(--select)), var(--bg); }
+.icon-btn { border: 0; background: transparent; width: 20px; height: 20px; border-radius: 4px; cursor: pointer; color: var(--muted);
+  display: inline-grid; place-items: center; padding: 0; }
+.icon-btn:hover { background: var(--hover); color: var(--fg-strong); }
+.caret { transition: transform .12s; }
+.session.collapsed .caret { transform: rotate(-90deg); }
+.session.collapsed .rows { display: none; }
+.session-head .title { font-weight: 400; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.session-head .time { margin-left: auto; color: var(--faint); font: 12px var(--mono); font-weight: 400; white-space: nowrap; }
+
+/* 그래프 행 */
+.rows { position: relative; }
+/* 선택·hover 바탕색이 선과 점을 덮지 않도록 그래프를 행보다 위에 그린다 */
+.rows svg.lanes { position: absolute; left: 0; top: 0; pointer-events: none; overflow: visible; z-index: 1; }
+.row { position: relative; display: flex; align-items: center; gap: 8px; height: 26px; padding-right: 12px; cursor: pointer; white-space: nowrap; }
+.row:hover { background: var(--hover); }
+.row.selected { background: var(--select); }
+.row .sid { font: 12px var(--mono); color: var(--faint); flex: none; width: var(--sid-w, 4ch); min-width: 4ch; white-space: nowrap; }
+.row .label { overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 1 auto; }
+.row.unverified .label { color: var(--muted); }
+.row .badges { display: flex; gap: 4px; flex: none; }
+.row .meta { margin-left: auto; display: flex; gap: 8px; align-items: center; flex: none; padding-left: 8px; }
+.row .time { color: var(--faint); font: 12px var(--mono); }
+
+.badge { display: inline-flex; align-items: center; gap: 4px; height: 18px; padding: 0 7px; border-radius: 9px; font-size: 11px;
+  line-height: 1; font-weight: 600; border: 1px solid transparent; white-space: nowrap; }
+.badge.lane { color: #111; }
+.badge.lane.gray { background: var(--lane-gray); }
+.badge.head { background: transparent; border-color: var(--focus); color: var(--fg-strong); }
+.badge.drift { background: transparent; border-color: var(--warn); color: var(--warn); }
+.badge.change { background: transparent; border-color: var(--faint); color: var(--muted); }
+.badge.err { background: transparent; border-color: var(--faint); color: var(--muted); font-weight: 400; }
+.by { font-size: 11px; padding: 0 6px; border-radius: 3px; height: 16px; line-height: 16px; background: var(--chip); color: var(--muted); }
+.by.user { color: var(--fg-strong); }
+.src { font-size: 11px; font-weight: 400; color: var(--faint); border: 1px solid var(--border); border-radius: 3px; padding: 0 5px; }
+
+/* 상세 패널 */
+.detail h2 { font-size: 14px; margin: 0 0 4px; color: var(--fg-strong); }
+.detail .sub { color: var(--muted); margin-bottom: 14px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.detail h3 { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 18px 0 6px; font-weight: 600; }
+.detail p { margin: 0 0 8px; white-space: pre-wrap; word-break: break-word; }
+.quote { background: var(--quote); border-left: 2px solid var(--focus); padding: 8px 10px; white-space: pre-wrap; word-break: break-word;
+  max-height: 260px; overflow: auto; margin: 0; font: inherit; }
+.verified { font-size: 11px; font-weight: 600; }
+.verified.yes { color: var(--ok); }
+.verified.no { color: var(--warn); }
+.lane-list { list-style: none; margin: 0; padding: 0; }
+.lane-list li { display: grid; grid-template-columns: 12px auto 1fr; gap: 4px 8px; align-items: baseline; padding: 4px 0; }
+.lane-list .dot { width: 9px; height: 9px; border-radius: 50%; transform: translateY(1px); }
+.lane-list .reason { grid-column: 2 / -1; color: var(--muted); }
+.term { border: 1px solid var(--border); border-radius: 4px; padding: 8px 10px; margin-bottom: 8px; }
+.term .def { margin: 0; }
+.term .why { margin: 6px 0 0; color: var(--muted); }
+.term .step { font: 11px var(--mono); color: var(--faint); }
+.empty { color: var(--muted); }
+.legend { display: grid; grid-template-columns: 22px 1fr; gap: 6px 8px; align-items: center; margin-top: 8px; }
+.kbd { font: 11px var(--mono); border: 1px solid var(--border); border-radius: 3px; padding: 0 4px; }
+.nav { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 20px; }
+.nav button, .danger-zone button { border: 1px solid var(--border); background: transparent; border-radius: 3px; padding: 2px 10px; cursor: pointer; }
+.nav button:hover, .danger-zone button:hover { background: var(--hover); }
+.nav button:disabled { opacity: .4; cursor: default; }
+.nav button.primary { border-color: var(--focus); color: var(--fg-strong); }
+.nav button.primary[aria-pressed="true"] { background: var(--select); }
+.cmd-box { margin-top: 12px; border: 1px solid var(--border); border-radius: 4px; padding: 10px; }
+.cmd-box p { color: var(--muted); margin: 0 0 8px; }
+.cmd { font: 12px/1.5 var(--mono); background: var(--quote); padding: 8px 10px; margin: 0 0 8px; white-space: pre-wrap; word-break: break-all; user-select: all; }
+.cmd-status { font-size: 12px; }
+.cmd-status.ok { color: var(--ok); }
+.cmd-status.fail { color: var(--warn); }
+.danger-zone { margin-top: 28px; padding-top: 14px; border-top: 1px solid var(--border); }
+.danger-zone button { border-color: var(--danger); color: var(--danger); }
+.danger-zone button.quiet { border-color: var(--border); color: var(--muted); }
+.danger-zone .btns { display: flex; flex-wrap: wrap; gap: 6px; }
+.danger-zone p { color: var(--muted); font-size: 12px; margin: 6px 0 0; }
+.src.link { cursor: pointer; }
+.src.link:hover { color: var(--fg-strong); border-color: var(--faint); }
+
+.row, .session-head { overflow: hidden; }
+.session-head > span { white-space: nowrap; }
+@media (max-width: 860px) {
+  .layout { grid-template-columns: minmax(0, 1fr); }
+  .row .badges .badge:not(.head) { display: none; }
+  .session-head .src, .session-head .badge { display: none; }
+  .detail { position: static; height: auto; border-left: 0; border-top: 1px solid var(--border); }
+  .topbar { position: static; }
+  .session-head { top: 0; }
+  .row .badges .badge.lane { display: none; }
+}
+</style>
+</head>
+<body>
+<header class="topbar" id="topbar">
+  <h1 id="day-title">세션 그래프</h1>
+  <div class="stats" id="stats"></div>
+  <div class="spacer"></div>
+  <div class="controls" id="controls"></div>
+</header>
+<div class="daystrip" id="daystrip"></div>
+<main class="layout">
+  <section class="graph-pane" id="graph" aria-label="세션 그래프"></section>
+  <aside class="detail" id="detail" aria-live="polite"></aside>
+</main>
+
+<script>const DATA = /*__RECAP_DATA__*/null;</script>
+<script>
+(() => {
+  // VS Code Source Control Graph의 레인 색을 따른다. 첫 색(파랑)은 원래 목표(main) 레인에 쓴다.
+  const PALETTE = ["#59a4f9", "#FFB000", "#DC267F", "#40B0A6", "#B66DFF", "#C19C00", "#4EC9B0"];
+  const ROW_H = 26, LANE_W = 14, PAD_L = 14;
+  const STATUS_TEXT = { main: "원래 목표", "진행 중": "진행 중", "멈춤": "멈춤", "버림": "버림", "채택": "채택" };
+
+  const state = { project: "전체", newestFirst: false, hideAbandoned: false, collapsed: new Set(), sel: null };
+  const store = {
+    get(k) { try { return localStorage.getItem(k); } catch { return null; } },
+    set(k, v) { try { localStorage.setItem(k, v); } catch {} },
+  };
+  state.newestFirst = store.get("recapGraph.newestFirst") === "1";
+  state.hideAbandoned = store.get("recapGraph.hideAbandoned") === "1";
+
+  function h(tag, attrs, ...kids) {
+    const el = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs || {})) {
+      if (v == null || v === false) continue;
+      if (k === "class") el.className = v;
+      else if (k === "style") el.style.cssText = v;
+      else if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
+      else el.setAttribute(k, v === true ? "" : v);
+    }
+    for (const kid of kids.flat()) {
+      if (kid == null || kid === false) continue;
+      el.append(kid.nodeType ? kid : document.createTextNode(String(kid)));
+    }
+    return el;
+  }
+  const svgNS = "http://www.w3.org/2000/svg";
+  function s(tag, attrs) {
+    const el = document.createElementNS(svgNS, tag);
+    for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+    return el;
+  }
+
+  const graph = document.getElementById("graph");
+  const detail = document.getElementById("detail");
+
+  if (!DATA || !Array.isArray(DATA.sessions)) {
+    graph.append(h("p", { class: "empty", style: "padding:16px" }, "데이터가 없다. build_viewer.py로 이 파일을 다시 만든다."));
+    return;
+  }
+
+  // ---------- 세션 데이터 정리 ----------
+  const sessions = DATA.sessions.map((ss, si) => {
+    const lanes = (ss.lanes && ss.lanes.length ? ss.lanes : [{ name: "main", status: "main" }]).map((l, i) => ({ ...l, idx: i }));
+    const laneMap = new Map(lanes.map(l => [l.name, l]));
+    for (const n of ss.nodes || []) {
+      if (!laneMap.has(n.lane)) {
+        const l = { name: n.lane, status: "진행 중", idx: lanes.length };
+        lanes.push(l); laneMap.set(l.name, l);
+      }
+    }
+    for (const l of lanes) {
+      l.gray = l.status === "버림";
+      l.color = l.gray ? "var(--lane-gray)" : PALETTE[l.idx % PALETTE.length];
+      l.dashed = l.status === "버림" || l.status === "멈춤";
+    }
+    return { ...ss, key: "s" + si, lanes, laneMap, nodes: (ss.nodes || []).map(n => ({ ...n, parents: n.parents || [] })) };
+  });
+  // "화면에서만 숨기기"는 파일을 지우지 않고 이 화면에서 숨긴다. 브라우저에 날짜별로 기억해서, 같은 날 graph를 다시 만들어도 숨긴 채로 둔다.
+  const sid = ss => String(ss.sessionId || ss.key);
+  const DELETED_KEY = `recapGraph.deleted.${DATA.date}`;
+  const deleted = new Set((() => { try { return JSON.parse(store.get(DELETED_KEY) || "[]"); } catch { return []; } })());
+  const saveDeleted = () => store.set(DELETED_KEY, JSON.stringify([...deleted]));
+  const liveSessions = () => sessions.filter(ss => !deleted.has(sid(ss)));
+
+  // ---------- 상단 바 ----------
+  function renderTop() {
+    document.getElementById("day-title").textContent = `${DATA.date} 세션 그래프`;
+    document.title = `${DATA.date} 세션 그래프`;
+    const vis = visibleSessions();
+    const nodes = vis.flatMap(s => s.nodes);
+    const ver = nodes.filter(n => n.verified).length;
+    const drift = vis.filter(s => s.drift && s.drift.status === "off").length;
+    const terms = vis.reduce((a, s) => a + (s.terms || []).length, 0);
+    const st = document.getElementById("stats");
+    st.replaceChildren(
+      h("span", null, "세션 ", h("b", null, vis.length)),
+      h("span", null, "단계 ", h("b", null, nodes.length)),
+      h("span", null, "확인함 ", h("b", null, `${ver}/${nodes.length}`)),
+      h("span", null, "목표 이탈 ", h("b", null, drift)),
+      h("span", null, "넘어간 용어 ", h("b", null, terms)),
+    );
+    const projects = ["전체", ...new Set(liveSessions().map(s => s.project))];
+    const ctl = document.getElementById("controls");
+    ctl.replaceChildren(...[
+      deleted.size ? h("button", { class: "chip", title: "화면에서만 숨긴 세션을 모두 다시 보여 준다",
+        onclick: () => { deleted.clear(); saveDeleted(); renderAll(); } }, `숨긴 세션 ${deleted.size}개 되돌리기`) : null,
+      ...projects.map(p => h("button", {
+        class: "chip", "aria-pressed": String(state.project === p),
+        onclick: () => { state.project = p; renderAll(); },
+      }, p)),
+      h("span", { style: "width:8px" }),
+      h("button", { class: "chip", "aria-pressed": String(state.newestFirst), title: "그래프 행 순서",
+        onclick: () => { state.newestFirst = !state.newestFirst; store.set("recapGraph.newestFirst", state.newestFirst ? "1" : "0"); renderAll(); } },
+        state.newestFirst ? "최신순" : "시간순"),
+      h("button", { class: "chip", "aria-pressed": String(state.hideAbandoned),
+        onclick: () => { state.hideAbandoned = !state.hideAbandoned; store.set("recapGraph.hideAbandoned", state.hideAbandoned ? "1" : "0"); renderAll(); } },
+        "버린 갈래 숨기기"),
+    ].filter(Boolean));
+  }
+
+  function visibleSessions() {
+    const v = liveSessions().filter(s => state.project === "전체" || s.project === state.project);
+    return state.newestFirst ? [...v].reverse() : v;
+  }
+
+  // ---------- 하루 시간 막대 ----------
+  const toMin = t => { const [a, b] = String(t || "0:0").split(":").map(Number); return a * 60 + (b || 0); };
+  function renderStrip() {
+    const el = document.getElementById("daystrip");
+    const vis = visibleSessions();
+    if (!vis.length) { el.replaceChildren(); return; }
+    const lo = Math.floor(Math.min(...vis.map(s => toMin(s.start))) / 60) * 60;
+    const hi = Math.max(lo + 60, Math.ceil(Math.max(...vis.map(s => toMin(s.end) + 1)) / 60) * 60);
+    const pct = m => ((m - lo) / (hi - lo)) * 100;
+    const axis = h("div", { class: "strip-axis" });
+    const step = (hi - lo) / 60 > 12 ? 120 : 60;
+    for (let m = lo; m <= hi; m += step) {
+      // 양 끝 글자가 화면 밖으로 잘리지 않게 끝에서는 정렬 기준을 바꾼다
+      const shift = m === lo ? "0" : m + step > hi ? "-100%" : "-50%";
+      axis.append(h("span", { style: `left:${pct(m)}%;transform:translateX(${shift})` }, String(m / 60).padStart(2, "0") + ":00"));
+    }
+    // 시간이 겹치는 세션은 다른 줄에 놓는다
+    const tracks = [];
+    const placed = [...vis].sort((a, b) => toMin(a.start) - toMin(b.start)).map(ss => {
+      let t = tracks.findIndex(end => end <= toMin(ss.start));
+      if (t < 0) { t = tracks.length; tracks.push(0); }
+      tracks[t] = toMin(ss.end) + 2;
+      return { ss, t };
+    });
+    const box = h("div", { class: "strip-tracks", style: `height:${tracks.length * 20}px` });
+    for (const { ss, t } of placed) {
+      const active = state.sel && state.sel.s === ss.key;
+      box.append(h("div", {
+        class: "strip-bar" + (active ? " active" : ""), title: `${ss.start}~${ss.end} ${ss.project} · ${ss.title || ""}`,
+        style: `left:${pct(toMin(ss.start))}%;width:${Math.max(0.6, pct(toMin(ss.end) + 1) - pct(toMin(ss.start)))}%;top:${t * 20}px`,
+        onclick: () => { state.collapsed.delete(ss.key); select({ s: ss.key }); scrollToSel(); },
+      }, ss.title || ss.project));
+    }
+    el.replaceChildren(axis, box);
+  }
+
+  // ---------- 그래프 ----------
+  let order = []; // 키보드 이동 순서: {s} 또는 {s, n}
+
+  function layout(ss) {
+    let nodes = ss.nodes.map(n => ({ ...n, laneObj: ss.laneMap.get(n.lane) }));
+    if (state.hideAbandoned) nodes = nodes.filter(n => !n.laneObj.gray);
+    if (state.newestFirst) nodes.reverse();
+    const used = [...new Set(nodes.map(n => n.laneObj))].sort((a, b) => a.idx - b.idx);
+    const col = new Map(used.map((l, i) => [l.name, i]));
+    const byId = new Map();
+    nodes.forEach((n, i) => { n.row = i; n.col = col.get(n.lane); byId.set(n.id, n); });
+    return { nodes, byId, width: PAD_L + Math.max(1, used.length) * LANE_W };
+  }
+
+  const X = c => PAD_L / 2 + c * LANE_W + LANE_W / 2;
+  const Y = r => r * ROW_H + ROW_H / 2;
+
+  function drawLanes(ss, lay) {
+    const svg = s("svg", { class: "lanes", width: lay.width, height: lay.nodes.length * ROW_H });
+    const edges = s("g", { fill: "none", "stroke-width": 2 });
+    for (const n of lay.nodes) {
+      n.parents.forEach((pid, k) => {
+        const p = lay.byId.get(pid);
+        if (!p) return;
+        const x1 = X(p.col), y1 = Y(p.row), x2 = X(n.col), y2 = Y(n.row);
+        const d = Math.sign(y2 - y1) || 1;
+        let path, lane;
+        if (p.col === n.col) { path = `M${x1},${y1} L${x2},${y2}`; lane = n.laneObj; }
+        else if (k === 0) {
+          // 갈래가 나뉨: 부모 행에서 바로 꺾어 자식 레인으로 내려간다
+          path = `M${x1},${y1} C${x1},${y1 + d * ROW_H * 0.75} ${x2},${y1 + d * ROW_H * 0.25} ${x2},${y1 + d * ROW_H} L${x2},${y2}`;
+          lane = n.laneObj;
+        } else {
+          // 갈래를 합침: 부모 레인으로 내려오다 자식 행 직전에 꺾는다
+          path = `M${x1},${y1} L${x1},${y2 - d * ROW_H} C${x1},${y2 - d * ROW_H * 0.25} ${x2},${y2 - d * ROW_H * 0.75} ${x2},${y2}`;
+          lane = p.laneObj;
+        }
+        const attrs = { d: path, stroke: lane.color };
+        if (lane.dashed) attrs["stroke-dasharray"] = "3 3";
+        edges.append(s("path", attrs));
+      });
+    }
+    svg.append(edges);
+    for (const n of lay.nodes) {
+      const x = X(n.col), y = Y(n.row), c = n.laneObj.color;
+      if (ss.head === n.id) svg.append(s("circle", { cx: x, cy: y, r: 7.5, fill: "none", stroke: c, "stroke-width": 1.5 }));
+      svg.append(s("circle", { cx: x, cy: y, r: 4.5, fill: n.verified ? c : "var(--bg)", stroke: c, "stroke-width": 2 }));
+      if (n.parents.length > 1) svg.append(s("circle", { cx: x, cy: y, r: 1.6, fill: n.verified ? "var(--bg)" : c }));
+    }
+    return svg;
+  }
+
+  function laneBadge(l) {
+    return h("span", { class: "badge lane" + (l.gray ? " gray" : ""), style: l.gray ? null : `background:${l.color}` }, l.name === "main" ? "원래 목표" : l.name);
+  }
+
+  function renderGraph() {
+    order = [];
+    const vis = visibleSessions();
+    if (!vis.length) { graph.replaceChildren(h("p", { class: "empty", style: "padding:16px" }, "이 날짜에 세션이 없다.")); return; }
+    graph.replaceChildren(...vis.map(ss => {
+      const lay = layout(ss);
+      const collapsed = state.collapsed.has(ss.key);
+      order.push({ s: ss.key });
+      const firstOfLane = new Set();
+      const seenLane = new Set();
+      for (const n of ss.nodes) if (!seenLane.has(n.lane)) { seenLane.add(n.lane); firstOfLane.add(n.id); }
+      const changeSteps = new Set((ss.goalChanges || []).map(g => g.step));
+
+      const head = h("div", {
+        class: "session-head" + (isSel({ s: ss.key }) ? " selected" : ""), "data-key": ss.key, tabindex: "-1",
+        onclick: () => select({ s: ss.key }),
+      },
+        h("button", { class: "icon-btn caret", "aria-label": collapsed ? "펼치기" : "접기", title: collapsed ? "펼치기" : "접기",
+          onclick: e => { e.stopPropagation(); collapsed ? state.collapsed.delete(ss.key) : state.collapsed.add(ss.key); renderGraph(); } },
+          caretIcon()),
+        h("span", null, ss.project),
+        h("span", { class: "title" }, ss.title || ""),
+        ss.recap ? h("span", { class: "src", title: ss.recap }, "recap") : h("span", { class: "src", title: "recap 없이 세션 기록으로 정리함" }, "jsonl"),
+        continuedBadge(ss),
+        ss.drift && ss.drift.status === "off" ? h("span", { class: "badge drift" }, "목표 이탈") : null,
+        h("span", { class: "time" }, `${ss.start}–${ss.end}`),
+      );
+
+      // "S11-S12"처럼 합친 단계 id가 질문 글자와 겹치지 않게, 세션에서 가장 긴 id 길이만큼 칸을 잡는다
+      const sidW = Math.max(4, ...ss.nodes.map(n => String(n.id).length)) + 1;
+      const rows = h("div", { class: "rows", style: `min-height:${lay.nodes.length * ROW_H}px;--sid-w:${sidW}ch` });
+      rows.append(drawLanes(ss, lay));
+      for (const n of lay.nodes) {
+        if (!collapsed) order.push({ s: ss.key, n: n.id });
+        rows.append(h("div", {
+          class: "row" + (n.verified ? "" : " unverified") + (isSel({ s: ss.key, n: n.id }) ? " selected" : ""),
+          style: `padding-left:${lay.width + 4}px`, "data-key": `${ss.key}:${n.id}`, tabindex: "-1",
+          onclick: () => select({ s: ss.key, n: n.id }),
+        },
+          h("span", { class: "sid" }, n.id),
+          h("span", { class: "label", title: n.ask || "" }, n.title || n.ask || ""),
+          h("span", { class: "badges" },
+            firstOfLane.has(n.id) && n.lane !== "main" ? laneBadge(n.laneObj) : null,
+            ss.head === n.id ? h("span", { class: "badge head" }, "◀ 현재 위치") : null,
+            ss.drift && ss.drift.status === "off" && ss.drift.from === n.id ? h("span", { class: "badge drift" }, "여기서 이탈") : null,
+            changeSteps.has(n.id) ? h("span", { class: "badge change" }, "목표 변경") : null,
+            n.error ? h("span", { class: "badge err", title: n.error }, "에러") : null,
+          ),
+          h("span", { class: "meta" },
+            h("span", { class: "by" + (n.by === "user" ? " user" : "") }, n.by === "user" ? "나" : "Claude"),
+            h("span", { class: "time" }, n.time || ""),
+          ),
+        ));
+      }
+      return h("div", { class: "session" + (collapsed ? " collapsed" : ""), id: ss.key }, head, rows);
+    }));
+  }
+
+  // 다른 세션의 대화를 복사해 시작한 세션(세션 분리하기, --fork-session)이면 원래 세션을 가리킨다
+  function continuedBadge(ss) {
+    if (!ss.continuedFrom) return null;
+    const short = String(ss.continuedFrom).slice(0, 8);
+    const from = sessions.find(x => sid(x).slice(0, 8) === short && !deleted.has(sid(x)));
+    return h("span", {
+      class: "src" + (from ? " link" : ""), title: from ? `${from.project} ${from.start}–${from.end} 세션으로 이동` : `원래 세션 ${short}은 이 날짜 화면에 없다`,
+      onclick: from ? e => { e.stopPropagation(); state.collapsed.delete(from.key); select({ s: from.key }); scrollToSel(); } : null,
+    }, `↳ ${short}에서 분리`);
+  }
+
+  function caretIcon() {
+    const svg = s("svg", { width: 16, height: 16, viewBox: "0 0 16 16" });
+    svg.append(s("path", { d: "M4 6l4 4 4-4", fill: "none", stroke: "currentColor", "stroke-width": 1.5 }));
+    return svg;
+  }
+
+  // ---------- 선택과 상세 ----------
+  const isSel = k => state.sel && state.sel.s === k.s && (state.sel.n || null) === (k.n || null);
+  const find = key => sessions.find(s => s.key === key);
+
+  // 주소 끝의 #<sessionId 앞 8자리>/<단계 id>로 선택을 남겨, 새로고침하거나 링크를 열어도 같은 곳을 보여 준다
+  function writeHash() {
+    const ss = state.sel && find(state.sel.s);
+    const hash = ss ? "#" + String(ss.sessionId || ss.key).slice(0, 8) + (state.sel.n ? "/" + state.sel.n : "") : "";
+    try { history.replaceState(null, "", hash || location.pathname + location.search); } catch {}
+  }
+  function readHash() {
+    const [sid, nid] = decodeURIComponent(location.hash.slice(1)).split("/");
+    if (!sid) return null;
+    const ss = liveSessions().find(x => String(x.sessionId || x.key).slice(0, 8) === sid);
+    if (!ss) return null;
+    return nid && ss.nodes.some(n => n.id === nid) ? { s: ss.key, n: nid } : { s: ss.key };
+  }
+
+  function select(k) { state.sel = k; writeHash(); renderGraph(); renderStrip(); renderDetail(); }
+
+  function scrollToSel() {
+    if (!state.sel) return;
+    const key = state.sel.n ? `${state.sel.s}:${state.sel.n}` : state.sel.s;
+    const el = graph.querySelector(`[data-key="${CSS.escape(key)}"]`);
+    if (el) { el.scrollIntoView({ block: "nearest" }); el.focus({ preventScroll: true }); }
+  }
+
+  function renderDetail() {
+    // replaceChildren은 null을 "null" 글자로 넣으므로 빈 항목을 먼저 거른다
+    const put = parts => detail.replaceChildren(...parts.filter(Boolean));
+    const ss = state.sel && find(state.sel.s);
+    if (!ss) return put(overview());
+    if (!state.sel.n) return put(sessionDetail(ss));
+    const n = ss.nodes.find(x => x.id === state.sel.n);
+    put(n ? nodeDetail(ss, n) : sessionDetail(ss));
+  }
+
+  function overview() {
+    const dot = (fill, stroke, ring, dashed) => {
+      const svg = s("svg", { width: 22, height: 18 });
+      if (dashed) {
+        svg.append(s("path", { d: "M11,0 L11,18", stroke: stroke, "stroke-width": 2, "stroke-dasharray": "3 3" }));
+        return svg;
+      }
+      if (ring) svg.append(s("circle", { cx: 11, cy: 9, r: 7.5, fill: "none", stroke: stroke, "stroke-width": 1.5 }));
+      svg.append(s("circle", { cx: 11, cy: 9, r: 4.5, fill, stroke, "stroke-width": 2 }));
+      return svg;
+    };
+    return [
+      h("h2", null, "하루 돌아보기"),
+      h("p", { class: "sub" }, "세션 머리를 누르면 그 세션의 원래 목표와 갈래, 넘어간 용어가 나온다. 단계 행을 누르면 그 단계에서 물은 것과 Claude가 한 일이 나온다."),
+      h("h3", null, "읽는 법"),
+      h("div", { class: "legend" },
+        dot(PALETTE[0], PALETTE[0]), h("span", null, "확인한 단계 (실행해서 결과를 봄)"),
+        dot("var(--bg)", PALETTE[0]), h("span", null, "확인 안 한 단계"),
+        dot(PALETTE[1], PALETTE[1], true), h("span", null, "◀ 현재 위치 (세션이 끝난 곳)"),
+        dot(PALETTE[2], PALETTE[2], false, true), h("span", null, "점선: 멈춘 갈래"),
+        dot("var(--lane-gray)", "var(--lane-gray)", false, true), h("span", null, "회색 점선: 버린 갈래"),
+      ),
+      h("h3", null, "키보드"),
+      h("p", null, h("span", { class: "kbd" }, "↑"), " ", h("span", { class: "kbd" }, "↓"), " 또는 ",
+        h("span", { class: "kbd" }, "k"), " ", h("span", { class: "kbd" }, "j"), " 로 행 이동, ",
+        h("span", { class: "kbd" }, "Enter"), " 로 세션 접기/펼치기, ", h("span", { class: "kbd" }, "Esc"), " 로 선택 해제"),
+    ];
+  }
+
+  function sessionDetail(ss) {
+    const out = [
+      h("h2", null, ss.title || ss.project),
+      h("div", { class: "sub" }, `${ss.project} · ${ss.start}–${ss.end}`, h("span", { class: "src" }, ss.recap ? `recap: ${ss.recap}` : "세션 기록(jsonl)으로 정리")),
+      h("h3", null, "원래 목표"),
+      h("pre", { class: "quote" }, ss.goal || "(없음)"),
+    ];
+    for (const g of ss.goalChanges || []) {
+      out.push(h("h3", null, `${g.step}에서 목표가 바뀜`), h("pre", { class: "quote" }, g.quote || ""));
+    }
+    if (ss.drift) {
+      out.push(h("h3", null, "목표에서 벗어났는지"),
+        h("p", null, ss.drift.status === "off" ? h("b", { style: "color:var(--warn)" }, `목표에서 벗어남 (${ss.drift.from || "?"}부터). `) : null, ss.drift.note || ""));
+    }
+    // 단계 없이 선택지로만 남은 갈래(고르지 않은 방법 등)도 여기에는 보여 준다
+    if (ss.lanes.length > 1) {
+      out.push(h("h3", null, "갈래"), h("ul", { class: "lane-list" }, ...ss.lanes.map(l => {
+        const steps = ss.nodes.filter(n => n.lane === l.name).map(n => n.id);
+        const where = l.status === "main" ? "" : (STATUS_TEXT[l.status] || l.status) +
+          (steps.length ? ` · ${steps[0]}${steps.length > 1 ? "–" + steps[steps.length - 1] : ""}` : " · 단계 없음");
+        return h("li", null,
+          h("span", { class: "dot", style: steps.length ? `background:${l.color}` : `border:2px solid ${l.color}` }),
+          h("b", null, l.name === "main" ? "원래 목표" : l.name),
+          h("span", { style: "color:var(--muted)" }, where),
+          l.reason ? h("span", { class: "reason" }, l.reason) : null,
+        );
+      })));
+    }
+    if ((ss.terms || []).length) out.push(h("h3", null, "넘어간 용어"), ...ss.terms.map(termCard));
+    if (ss.next) {
+      out.push(h("h3", null, "다음 행동"), h("p", null, ss.next.action || "없음"));
+      out.push(h("h3", null, "정할 것"), h("p", null, ss.next.decide || "없음"));
+    }
+    const delBox = h("div", { class: "cmd-box", hidden: true });
+    out.push(h("div", { class: "danger-zone" },
+      h("div", { class: "btns" },
+        h("button", { title: "세션 기록과 recap 기록을 모두 지우는 명령을 복사한다",
+          onclick: () => { delBox.hidden = false; showCommand(ss, "delete", delBox, []); } }, "세션 삭제하기"),
+        h("button", { class: "quiet", onclick: () => hideSession(ss) }, "화면에서만 숨기기"),
+      ),
+      h("p", null, "세션 삭제하기는 Claude Code 세션 기록(jsonl), 입력 기록, 이 세션의 recap 파일과 graph 기록을 지우는 명령을 복사한다. " +
+        "터미널에서 실행하면 지울 파일 목록을 보여 주고 한 번 더 묻는다. 지운 뒤에는 되돌릴 수 없다."),
+      delBox,
+    ));
+    return out;
+  }
+
+  function hideSession(ss) {
+    const msg = `${ss.project} ${ss.start}–${ss.end} 세션을 이 화면에서 숨길까?\n\n` +
+      "파일은 지우지 않는다. 위쪽의 '숨긴 세션 되돌리기'로 다시 볼 수 있다.";
+    if (!confirm(msg)) return;
+    deleted.add(sid(ss)); saveDeleted();
+    state.sel = null; writeHash(); renderAll();
+  }
+
+  // ---------- 세션 이어하기 / 분리하기 ----------
+  // 브라우저는 터미널 명령을 직접 실행할 수 없으므로, 명령을 만들어 클립보드에 복사한다.
+  function commandFor(ss, kind) {
+    const id = String(ss.sessionId || "");
+    if (!/^[0-9a-f-]{36}$/i.test(id)) return null;
+    // $HOME은 PowerShell과 Git Bash 양쪽에서 홈 폴더로 바뀐다 (PowerShell은 python 인자의 ~를 바꾸지 않는다)
+    if (kind === "delete") return `python "$HOME/.claude/skills/savepoint/scripts/delete_session.py" ${id}`;
+    if (!ss.cwd) return null;
+    const base = `cd "${ss.cwd}"; claude --resume ${id}`;
+    return kind === "resume" ? base : `${base} --fork-session "/savepoint branch --fork ${id.slice(0, 8)}"`;
+  }
+
+  const CMD_HELP = {
+    resume: "같은 세션을 그대로 다시 연다. 이어서 나눈 대화는 원래 세션 기록에 붙는다.",
+    fork: "원래 세션의 대화를 통째로 복사한 새 세션을 연다(--fork-session). 원래 세션은 그대로 남는다. " +
+      "새 세션은 savepoint branch로 원래 목표, 마지막 위치, 정하지 않은 결정을 보여 준 뒤 어떤 갈래를 새로 시작할지 묻는다.",
+    delete: "이 세션의 기록을 모두 지운다. 세션이 아직 열려 있으면 지우지 않고 멈추므로, 그 터미널의 Claude Code를 먼저 종료한다. " +
+      "지운 뒤 이 화면을 새로 고치면 세션이 사라져 있다.",
+  };
+
+  async function copyText(text) {
+    try { await navigator.clipboard.writeText(text); return true; } catch {}
+    const ta = h("textarea", { style: "position:fixed;top:0;left:0;opacity:0" });
+    ta.value = text; document.body.append(ta); ta.select();
+    let ok = false;
+    try { ok = document.execCommand("copy"); } catch {}
+    ta.remove();
+    return ok;
+  }
+
+  async function showCommand(ss, kind, box, buttons) {
+    buttons.forEach(b => b.setAttribute("aria-pressed", String(b.dataset.kind === kind)));
+    const cmd = commandFor(ss, kind);
+    if (!cmd) {
+      box.replaceChildren(h("p", null, "이 세션의 전체 sessionId나 작업 폴더(cwd)가 graph JSON에 없어서 명령을 만들 수 없다. /savepoint graph를 다시 실행한다."));
+      return;
+    }
+    const status = h("div", { class: "cmd-status" }, "복사하는 중…");
+    box.replaceChildren(
+      h("p", null, CMD_HELP[kind]),
+      h("pre", { class: "cmd" }, cmd),
+      status,
+    );
+    const ok = await copyText(cmd);
+    status.className = "cmd-status " + (ok ? "ok" : "fail");
+    status.textContent = ok ? "클립보드에 복사했다. 터미널(PowerShell 또는 Git Bash)에 붙여 넣어 실행한다."
+      : "복사하지 못했다. 위 명령을 눌러 선택한 뒤 직접 복사한다.";
+  }
+
+  function termCard(t) {
+    return h("div", { class: "term" },
+      h("p", { class: "def" }, h("b", null, t.term), " : ", t.def || "",
+        t.step ? h("span", { class: "step" }, " " + t.step) : null),
+      t.why ? h("p", { class: "why" }, t.why) : null,
+    );
+  }
+
+  function nodeDetail(ss, n) {
+    const lane = ss.laneMap.get(n.lane);
+    const idx = order.findIndex(o => o.s === ss.key && o.n === n.id);
+    const terms = (ss.terms || []).filter(t => t.step === n.id);
+    const atHead = ss.head === n.id;
+    const cmdBox = atHead ? h("div", { class: "cmd-box", hidden: true }) : null;
+    const cmdButtons = atHead ? ["resume", "fork"].map(kind => h("button", {
+      class: "primary", "data-kind": kind, "aria-pressed": "false",
+      title: kind === "resume" ? "같은 세션을 다시 여는 명령을 복사한다" : "대화를 복사한 새 세션에서 새 갈래를 시작하는 명령을 복사한다",
+      onclick: () => { cmdBox.hidden = false; showCommand(ss, kind, cmdBox, cmdButtons); },
+    }, kind === "resume" ? "세션 이어하기" : "세션 분리하기")) : [];
+    return [
+      h("h2", null, `${n.id} ${n.title || ""}`),
+      h("div", { class: "sub" }, laneBadge(lane), h("span", { class: "by" + (n.by === "user" ? " user" : "") }, n.by === "user" ? "내가 제안" : "Claude가 제안"),
+        n.time || "", " · ", ss.project,
+        ss.head === n.id ? h("span", { class: "badge head" }, "◀ 현재 위치") : null),
+      h("h3", null, "질문 또는 제안"),
+      h("pre", { class: "quote" }, n.ask || ""),
+      h("h3", null, "한 일"),
+      h("p", null, n.did || ""),
+      h("h3", null, "결과 ", h("span", { class: "verified " + (n.verified ? "yes" : "no") }, n.verified ? "확인함" : "확인 안 함")),
+      h("p", null, n.result || ""),
+      n.error ? h("h3", null, "에러") : null,
+      n.error ? h("p", null, n.error) : null,
+      terms.length ? h("h3", null, "이 단계의 넘어간 용어") : null,
+      ...terms.map(termCard),
+      h("div", { class: "nav" },
+        h("button", { disabled: idx <= 0, onclick: () => move(-1) }, "← 이전"),
+        h("button", { disabled: idx < 0 || idx >= order.length - 1, onclick: () => move(1) }, "다음 →"),
+        h("button", { onclick: () => select({ s: ss.key }) }, "세션 보기"),
+        ...cmdButtons,
+      ),
+      cmdBox,
+    ];
+  }
+
+  function move(d) {
+    if (!order.length) return;
+    let i = state.sel ? order.findIndex(o => o.s === state.sel.s && (o.n || null) === (state.sel.n || null)) : -1;
+    i = Math.min(order.length - 1, Math.max(0, i + d));
+    select(order[i]); scrollToSel();
+  }
+
+  document.addEventListener("keydown", e => {
+    if (e.target.closest("input, textarea, summary")) return;
+    if (e.key === "ArrowDown" || e.key === "j") { e.preventDefault(); move(1); }
+    else if (e.key === "ArrowUp" || e.key === "k") { e.preventDefault(); move(-1); }
+    else if (e.key === "Escape") { state.sel = null; writeHash(); renderGraph(); renderStrip(); renderDetail(); }
+    else if (e.key === "Enter" && state.sel && !state.sel.n && !e.target.closest("button")) {
+      const k = state.sel.s;
+      state.collapsed.has(k) ? state.collapsed.delete(k) : state.collapsed.add(k);
+      renderGraph(); scrollToSel();
+    }
+  });
+
+  function syncTop() {
+    const tb = document.getElementById("topbar");
+    const top = getComputedStyle(tb).position === "sticky" ? tb.offsetHeight : 0;
+    document.documentElement.style.setProperty("--top", top + "px");
+  }
+  window.addEventListener("resize", syncTop);
+
+  function renderAll() {
+    if (state.project !== "전체" && !liveSessions().some(s => s.project === state.project)) state.project = "전체";
+    if (state.sel && !visibleSessions().some(s => s.key === state.sel.s)) state.sel = null;
+    renderTop(); renderStrip(); renderGraph(); renderDetail(); syncTop();
+  }
+  state.sel = readHash();
+  renderAll();
+  if (state.sel) scrollToSel();
+})();
+</script>
+</body>
+</html>

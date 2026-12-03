@@ -1,0 +1,17 @@
+# Python
+__pycache__/
+*.py[cod]
+
+# graph 결과물을 스킬 폴더 안에 만들었을 때
+*_extract.json
+graph/
+
+# Claude Code 로컬 설정
+.claude/settings.local.json
+
+# OS / 편집기
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
