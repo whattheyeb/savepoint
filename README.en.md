@@ -46,6 +46,8 @@ Order list API takes 3s -> added logging to time queries -> got an import error 
 
 ### The graph view
 
+![The graph view showing a day's 7 sessions with their steps and current positions](images/screen.png)
+
 - Draws each session's steps and branches as lines. Click a step to see the original question, what was done, the result, and skipped terms.
 - **Resume session**: copies the `claude --resume <id>` command.
 - **Fork session**: copies the `claude --resume <id> --fork-session "/savepoint branch --fork <id>"` command. This leaves the original session untouched and starts a different branch in a new session that copies the conversation.
